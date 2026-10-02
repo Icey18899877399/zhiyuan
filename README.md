@@ -28,7 +28,7 @@
 ### 0. 前置工具
 
 - Python 3.11+
-- Docker Desktop
+- Docker Desktop（或参考 [Windows 免 Docker 部署](#windows-免-docker-本地部署)）
 - Git
 
 ### 1. 克隆 + 装依赖
@@ -70,6 +70,14 @@ uvicorn app.main:app --reload
 
 浏览器打开 http://localhost:8000 进入对话页。
 
+### Windows 免 Docker 本地部署
+
+没有 Docker / 管理员权限的 Windows 机器，可以用「EDB 免安装版 PostgreSQL + MinGW
+编译 pgvector」方案，完整步骤与踩坑记录见
+`D:\software\zhiyuan-postgresql\BUILD_pgvector.md`（部署机上的存档）：
+initdb 建库 → 编译安装 pgvector → `alembic upgrade head`，其余步骤与上方一致。
+本地种子数据：`python -m scripts.import_career_knowledge`（就业域 49 条分域知识）。
+
 ### 6.（可选）灌种子数据
 
 仓库里 `articles.csv` 是几百条真实校园通知，跑这条立刻入库：
@@ -103,7 +111,8 @@ zhiyuan/
 │   ├── schemas/               # Pydantic 请求/响应模型
 │   ├── api/
 │   │   ├── articles.py        # GET /api/articles + categories + sources + 详情
-│   │   ├── chat.py            # POST /api/chat（RAG 主入口）
+│   │   ├── chat.py            # POST /api/chat（中枢路由 + 领域专家 Agent 主入口）
+│   │   ├── intents.py         # GET /api/intents/taxonomy · capability + POST /preview（M3）
 │   │   ├── stats.py           # GET /api/stats/daily + crawl-runs
 │   │   ├── subscriptions.py   # 订阅配置 / 订阅流 / 已读（M5）
 │   │   └── users.py           # POST /api/users/ensure 匿名设备建档（M5）
@@ -111,7 +120,13 @@ zhiyuan/
 │   │   ├── deepseek.py        # DeepSeek 异步客户端
 │   │   ├── embedding.py       # 多 provider embedding（智谱 / OpenAI / disabled）
 │   │   ├── retrieval.py       # 向量检索 × 时间衰减；关键词 fallback
-│   │   └── subscription.py    # 订阅匹配 + 派发 + 回填（M5）
+│   │   ├── subscription.py    # 订阅匹配 + 派发 + 回填（M5）
+│   │   ├── taxonomy.py        # M3 意图体系：领域 / 就业子意图 / 交接规则 / 受众
+│   │   ├── recognizer.py      # M3 意图识别：LLM 主路径 + 规则兜底，复合意图拆分
+│   │   ├── agents.py          # M3 领域专家 prompt 注册表 + 检索策略 + 画像侧重
+│   │   ├── router.py          # M3 中枢路由：调度 → 并行作答 → 结果汇聚
+│   │   └── employment_data.py # M3 结构化就业数据查询（指标/年份/专业/学历）
+│   ├── data/                  # M3 结构化就业数据 + 60 题评测集（JSON）
 │   └── crawler/
 │       ├── base.py            # BaseSpider：去重 + CrawlRun 流水 + embedding 钩子
 │       ├── classifier.py      # 五话题关键词规则
@@ -122,7 +137,7 @@ zhiyuan/
 │           ├── cuc_cs_notice.py     # 计网学院通知
 │           ├── cuc_career.py        # 就业网通知
 │           └── wechat_mp.py         # 学院公众号（需要 cookie + token）
-├── alembic/                   # 4 个迁移：init schema → crawl_runs → pgvector + embedding → subscriptions
+├── alembic/                   # 5 个迁移：init schema → crawl_runs → pgvector + embedding → subscriptions → chat_logs 路由明细
 ├── frontend/                  # 5 个页面 + 共享 styles.css + common.js（深色模式 / 设备身份 / 未读徽标）
 ├── scripts/
 │   ├── run_crawler.py         # 手动触发任一 spider
@@ -176,7 +191,10 @@ python -m scripts.db_sync restore dumps/zhiyuan_20260520_093015.sql
 
 | 方法 | 路径 | 用途 |
 |---|---|---|
-| POST | `/api/chat` | 智能问答（按 agent 标签做向量检索 + LLM 回答） |
+| POST | `/api/chat` | 智能问答（M3：中枢路由自动识别意图 → 领域专家 Agent 调度 → 回答 + 路由明细） |
+| GET | `/api/intents/taxonomy` | 意图体系总览（领域 / 就业子意图 / 交接规则 / 受众画像） |
+| GET | `/api/intents/capability` | 结构化就业数据能力概况 |
+| POST | `/api/intents/preview` | 路由预览：只识别与规划调度，不生成回答（路由总览页用） |
 | GET | `/api/articles` | 文章列表，支持 `category` / `source` / `keyword` 筛选 |
 | GET | `/api/articles/categories` | 分类聚合（前端做筛选 tab） |
 | GET | `/api/articles/{id}` | 单篇文章详情 |
@@ -191,6 +209,24 @@ python -m scripts.db_sync restore dumps/zhiyuan_20260520_093015.sql
 | GET | `/api/health` | 健康检查 |
 
 ## 关键设计点
+
+### 中枢路由：意图识别 + 多智能体协同调度（M3）
+
+```
+问题 → 意图识别（LLM 优先 / 规则兜底）
+     → 单一领域：领域专家 Agent 检索 + 作答
+     → 复合意图：拆分子问题 → 多领域 Agent 并行作答 → 结果汇聚
+就业域先查「结构化就业数据表」，统计对照类问题直接查表作答；
+结合学院/年级/标签画像对低年级、毕业年级、研究生、升学群体给出不同侧重。
+```
+
+- 意图体系、就业域 6 子意图、跨 Agent 交接规则、受众画像全部定义在
+  `app/services/taxonomy.py`（单一事实来源，`/api/intents/taxonomy` 直接序列化）
+- 识别链路 `ROUTER_MODE=auto`（默认，LLM 失败自动降级规则）/ `llm` / `rule`
+- 无 `DEEPSEEK_API_KEY` 时整体降级为检索式回答，链路仍完整可用
+- 评测：`python -m scripts.run_eval` 跑 60 题评测集，输出准确率 + 失分清单 +
+  修订台账（`evals/report_*.json`），规则基线 60/60 = 100%（通过线 88%）
+- 设计文档：[`docs/intent-routing-module.md`](docs/intent-routing-module.md)
 
 ### 动态 RAG 检索打分公式
 
@@ -240,7 +276,9 @@ score = cosine_similarity(query_emb, article_emb) * exp(-lambda * age_days)
 - [x] **M0** 基础架构（FastAPI / pg / 三个爬虫 / 前端 4 页 / DeepSeek 对接）
 - [x] **M1** 动态爬取：APScheduler 30 分钟一次 + crawl_runs 流水 + daily 真数据
 - [x] **M2** 动态 RAG：pgvector + embedding × 时间衰减 + 降级机制
-- [ ] **M3** 多智能体路由（LLM 意图分类 + 复合意图并行 + 6 个领域 prompt）
+- [x] **M3** 多智能体路由：LLM 意图识别 + 规则兜底、复合意图拆分并行、6 领域专家 prompt、
+      就业域 6 子意图与结构化就业数据问答、受众画像差异化回答、60 题评测集
+      （详见 [`docs/intent-routing-module.md`](docs/intent-routing-module.md)）
 - [ ] **M4** 微信公众号载体 + 5 秒异步响应架构
 - [~] **M5** 用户画像精准检索 + 关键词订阅主动推送
       —— 关键词订阅与更新提醒已完成（话题/关键词订阅、入库实时匹配、历史回填、

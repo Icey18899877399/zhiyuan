@@ -1,0 +1,94 @@
+{
+  "meta": {
+    "is_sample": true,
+    "note": "本表为演示用示例口径，数据量级参考学院历年就业质量报告的公开区间；正式发布前请以就业部提供的《计算机与网络空间安全学院就业质量年度报告》与就业台账为准，替换 rows 后即可直接生效，无需改代码。"
+  },
+  "years": [2022, 2023, 2024],
+  "majors": [
+    "计算机科学与技术",
+    "网络空间安全",
+    "数据科学与大数据技术",
+    "人工智能"
+  ],
+  "degrees": ["本科", "硕士"],
+  "indicators": [
+    {
+      "name": "毕业去向落实率",
+      "aliases": ["就业率", "落实率", "去向落实"]
+    },
+    {
+      "name": "升学率",
+      "aliases": ["深造率", "读研比例", "升学比例"]
+    },
+    {
+      "name": "灵活就业率",
+      "aliases": ["灵活就业"]
+    },
+    {
+      "name": "重点群体落实率",
+      "aliases": ["重点群体", "帮扶落实率"]
+    },
+    {
+      "name": "主要去向行业",
+      "aliases": ["去向行业", "行业分布", "都去了什么行业"]
+    },
+    {
+      "name": "主要用人单位",
+      "aliases": ["用人单位", "去了哪些单位", "签约单位"]
+    }
+  ],
+  "rows": [
+    { "year": 2022, "major": "计算机科学与技术", "degree": "本科", "indicator": "毕业去向落实率", "value": 91.2, "unit": "%" },
+    { "year": 2022, "major": "计算机科学与技术", "degree": "硕士", "indicator": "毕业去向落实率", "value": 96.8, "unit": "%" },
+    { "year": 2022, "major": "网络空间安全", "degree": "本科", "indicator": "毕业去向落实率", "value": 93.5, "unit": "%" },
+    { "year": 2022, "major": "网络空间安全", "degree": "硕士", "indicator": "毕业去向落实率", "value": 97.4, "unit": "%" },
+    { "year": 2022, "major": "数据科学与大数据技术", "degree": "本科", "indicator": "毕业去向落实率", "value": 90.1, "unit": "%" },
+    { "year": 2022, "major": "人工智能", "degree": "本科", "indicator": "毕业去向落实率", "value": 92.7, "unit": "%" },
+
+    { "year": 2023, "major": "计算机科学与技术", "degree": "本科", "indicator": "毕业去向落实率", "value": 92.4, "unit": "%" },
+    { "year": 2023, "major": "计算机科学与技术", "degree": "硕士", "indicator": "毕业去向落实率", "value": 97.1, "unit": "%" },
+    { "year": 2023, "major": "网络空间安全", "degree": "本科", "indicator": "毕业去向落实率", "value": 94.2, "unit": "%" },
+    { "year": 2023, "major": "网络空间安全", "degree": "硕士", "indicator": "毕业去向落实率", "value": 97.9, "unit": "%" },
+    { "year": 2023, "major": "数据科学与大数据技术", "degree": "本科", "indicator": "毕业去向落实率", "value": 91.6, "unit": "%" },
+    { "year": 2023, "major": "人工智能", "degree": "本科", "indicator": "毕业去向落实率", "value": 93.3, "unit": "%" },
+
+    { "year": 2024, "major": "计算机科学与技术", "degree": "本科", "indicator": "毕业去向落实率", "value": 93.0, "unit": "%" },
+    { "year": 2024, "major": "计算机科学与技术", "degree": "硕士", "indicator": "毕业去向落实率", "value": 97.5, "unit": "%" },
+    { "year": 2024, "major": "网络空间安全", "degree": "本科", "indicator": "毕业去向落实率", "value": 95.1, "unit": "%" },
+    { "year": 2024, "major": "网络空间安全", "degree": "硕士", "indicator": "毕业去向落实率", "value": 98.2, "unit": "%" },
+    { "year": 2024, "major": "数据科学与大数据技术", "degree": "本科", "indicator": "毕业去向落实率", "value": 92.2, "unit": "%" },
+    { "year": 2024, "major": "人工智能", "degree": "本科", "indicator": "毕业去向落实率", "value": 94.0, "unit": "%" },
+
+    { "year": 2022, "major": "计算机科学与技术", "degree": "本科", "indicator": "升学率", "value": 38.5, "unit": "%" },
+    { "year": 2022, "major": "网络空间安全", "degree": "本科", "indicator": "升学率", "value": 41.2, "unit": "%" },
+    { "year": 2022, "major": "数据科学与大数据技术", "degree": "本科", "indicator": "升学率", "value": 35.8, "unit": "%" },
+    { "year": 2022, "major": "人工智能", "degree": "本科", "indicator": "升学率", "value": 44.6, "unit": "%" },
+    { "year": 2023, "major": "计算机科学与技术", "degree": "本科", "indicator": "升学率", "value": 40.2, "unit": "%" },
+    { "year": 2023, "major": "网络空间安全", "degree": "本科", "indicator": "升学率", "value": 43.5, "unit": "%" },
+    { "year": 2023, "major": "数据科学与大数据技术", "degree": "本科", "indicator": "升学率", "value": 37.4, "unit": "%" },
+    { "year": 2023, "major": "人工智能", "degree": "本科", "indicator": "升学率", "value": 46.1, "unit": "%" },
+    { "year": 2024, "major": "计算机科学与技术", "degree": "本科", "indicator": "升学率", "value": 42.8, "unit": "%" },
+    { "year": 2024, "major": "网络空间安全", "degree": "本科", "indicator": "升学率", "value": 45.3, "unit": "%" },
+    { "year": 2024, "major": "数据科学与大数据技术", "degree": "本科", "indicator": "升学率", "value": 39.1, "unit": "%" },
+    { "year": 2024, "major": "人工智能", "degree": "本科", "indicator": "升学率", "value": 47.5, "unit": "%" },
+
+    { "year": 2023, "major": "计算机科学与技术", "degree": "本科", "indicator": "灵活就业率", "value": 6.3, "unit": "%" },
+    { "year": 2023, "major": "网络空间安全", "degree": "本科", "indicator": "灵活就业率", "value": 5.1, "unit": "%" },
+    { "year": 2024, "major": "计算机科学与技术", "degree": "本科", "indicator": "灵活就业率", "value": 5.8, "unit": "%" },
+    { "year": 2024, "major": "网络空间安全", "degree": "本科", "indicator": "灵活就业率", "value": 4.7, "unit": "%" },
+
+    { "year": 2023, "major": "计算机科学与技术", "degree": "本科", "indicator": "重点群体落实率", "value": 90.5, "unit": "%" },
+    { "year": 2023, "major": "网络空间安全", "degree": "本科", "indicator": "重点群体落实率", "value": 92.3, "unit": "%" },
+    { "year": 2024, "major": "计算机科学与技术", "degree": "本科", "indicator": "重点群体落实率", "value": 91.8, "unit": "%" },
+    { "year": 2024, "major": "网络空间安全", "degree": "本科", "indicator": "重点群体落实率", "value": 93.6, "unit": "%" },
+
+    { "year": 2024, "major": "计算机科学与技术", "degree": "本科", "indicator": "主要去向行业", "value": "信息传输/软件和信息技术服务业（52%）、科学研究和技术服务业（14%）、制造业（9%）" },
+    { "year": 2024, "major": "网络空间安全", "degree": "本科", "indicator": "主要去向行业", "value": "信息传输/软件和信息技术服务业（48%）、公共管理/社会保障（11%）、金融业（9%）" },
+    { "year": 2024, "major": "计算机科学与技术", "degree": "硕士", "indicator": "主要去向行业", "value": "信息传输/软件和信息技术服务业（61%）、科学研究和技术服务业（12%）、教育（8%）" },
+
+    { "year": 2024, "major": "计算机科学与技术", "degree": "本科", "indicator": "主要用人单位", "value": "腾讯、字节跳动、小米、中国电信、工商银行" },
+    { "year": 2024, "major": "网络空间安全", "degree": "本科", "indicator": "主要用人单位", "value": "奇安信、启明星辰、中国移动、华为、公安部一所" },
+    { "year": 2024, "major": "网络空间安全", "degree": "硕士", "indicator": "主要用人单位", "value": "华为、深信服、阿里云、国家计算机网络应急技术处理协调中心" },
+    { "year": 2024, "major": "计算机科学与技术", "degree": "硕士", "indicator": "主要用人单位", "value": "华为、阿里巴巴、百度、中国农业银行总行、中国科学院计算所" }
+  ]
+}

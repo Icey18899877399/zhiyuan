@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>路由总览 - 计算机学院 Agent 平台</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script>
+    (function() {
+      const isDark = localStorage.getItem('darkMode') === 'true';
+      if (isDark) {
+        document.documentElement.classList.add('dark-chat');
+      }
+    })();
+  </script>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo"></div>
+        <h1>计网-智源 Agent</h1>
+      </div>
+
+      <nav class="menu">
+        <a href="rag.html">RAG 知识库展示</a>
+        <a href="router.html" class="active">路由总览</a>
+        <a href="identity.html">身份设置</a>
+        <a href="subscribe.html">我的订阅<span class="nav-badge" data-unread-badge hidden></span></a>
+        <a href="daily.html">每日数据</a>
+        <a href="index.html">对话</a>
+      </nav>
+
+      <div class="color-strip"></div>
+    </aside>
+
+    <main class="main">
+      <h2 class="title"><span class="dot"></span>路由总览 · 意图识别与多智能体调度</h2>
+      <p class="subtext">中枢路由 Agent 的意图体系、跨域交接规则与实时调度预览。输入任意问题，查看识别与调度计划（不生成回答）。</p>
+
+      <div class="card router-input-card">
+        <div class="composer">
+          <input id="previewInput" placeholder="试试：保研要准备什么？另外党员组织关系怎么转接？" />
+          <button id="previewBtn">路由预览</button>
+        </div>
+        <div class="preview-examples">
+          示例：
+          <button class="example-chip" data-q="网络空间安全专业本科就业率是多少？">就业数据问答</button>
+          <button class="example-chip" data-q="保研需要准备什么材料？">升学深造</button>
+          <button class="example-chip" data-q="最近有哪些企业宣讲会？">就业活动</button>
+          <button class="example-chip" data-q="档案怎么转回生源地？宿舍空调坏了怎么报修？">复合意图（就业+行政）</button>
+          <button class="example-chip" data-q="你是谁呀？">通用兜底</button>
+        </div>
+        <div id="previewResult" class="preview-result"></div>
+      </div>
+
+      <div class="router-grid">
+        <section class="card">
+          <h3 class="section-title">意图体系（6 领域 · 就业域 6 子意图）</h3>
+          <div id="domainTree" class="domain-tree">加载中…</div>
+        </section>
+
+        <section class="card">
+          <h3 class="section-title">跨智能体交接规则</h3>
+          <div id="handoffRules" class="rule-list">加载中…</div>
+        </section>
+
+        <section class="card">
+          <h3 class="section-title">差异化回答（受众画像）</h3>
+          <div id="audienceList" class="rule-list">加载中…</div>
+        </section>
+
+        <section class="card">
+          <h3 class="section-title">结构化就业数据能力</h3>
+          <div id="dataCapability" class="rule-list">加载中…</div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <script src="common.js"></script>
+  <script src="router.js"></script>
+</body>
+</html>

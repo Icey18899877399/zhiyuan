@@ -1,4 +1,11 @@
-"""聊天接口：前端 → 后端 → 知识库检索 → DeepSeek → 写 ChatLog → 返回"""
+"""聊天接口（M3 中枢路由版）
+
+v1：前端手选 agent → 按 category 检索 → 通用 prompt → DeepSeek
+v2：问题 → 中枢路由（意图识别 → 领域专家 Agent 并行调度 → 结果汇聚）→ 回答 + 路由明细
+
+v1 的请求/响应字段全部保留：agent 变成"手动指定领域"（为空或"自动"走自动识别），
+intent / retrieved 语义不变，新增 sub_intent 与 routing 路由明细。
+"""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,80 +15,45 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.database import get_db
 from app.models import ChatLog
-from app.schemas.chat import ChatRequest, ChatResponse, RetrievedRef
-from app.services.deepseek import chat_completion
-from app.services.retrieval import RetrievedArticle, search_articles
+from app.schemas.chat import ChatRequest, ChatResponse, RetrievedRef, RoutingMeta
+from app.services.router import route_and_answer
 
 router = APIRouter(prefix="/api", tags=["chat"])
 
-# 前端的 agent.category 字段直接对应 Article.category，校验集合：
-VALID_AGENTS = {"学业", "活动", "党团", "就业", "其他"}
 
-SYSTEM_PROMPT = (
-    "你是中国传媒大学计算机与网络空间安全学院「智源」校园智能助手。"
-    "请只使用下面提供的「参考资料」回答用户问题，做到简洁、准确、有条理。"
-    "如果参考资料里没有相关信息，请明确告知用户「目前知识库中没有相关内容」，"
-    "不要编造、不要凭空猜测；必要时建议用户去查看原文链接。"
-)
-
-
-def _build_user_prompt(question: str, refs: list[RetrievedArticle]) -> str:
-    if not refs:
-        return (
-            "【参考资料】（暂无相关资料）\n\n"
-            f"【用户问题】{question}\n\n"
-            "请基于「无相关资料」的事实给出回答。"
-        )
-    blocks = []
-    for i, r in enumerate(refs, 1):
-        blocks.append(
-            f"[{i}] 标题：{r.title}\n"
-            f"    分类：{r.category} | 来源：{r.source}\n"
-            f"    摘录：{r.snippet}"
-        )
-    refs_text = "\n\n".join(blocks)
-    return (
-        f"【参考资料】\n{refs_text}\n\n"
-        f"【用户问题】{question}\n\n"
-        "请基于以上参考资料作答，在合适位置可以用 [编号] 引用资料。"
-    )
-
-
-@router.post("/chat", response_model=ChatResponse, summary="智能问答（RAG over 爬虫知识库）")
+@router.post("/chat", response_model=ChatResponse, summary="智能问答（中枢路由 + 领域专家 Agent）")
 async def chat(req: ChatRequest, db: AsyncSession = Depends(get_db)) -> ChatResponse:
     if not settings.deepseek_api_key:
-        raise HTTPException(
-            status_code=503,
-            detail="未配置 DEEPSEEK_API_KEY，无法调用大模型。",
-        )
+        # M3：无 Key 不再直接 503——降级为检索式回答，链路保持可用
+        logger.info("💬 未配置 DEEPSEEK_API_KEY，本次回答走检索式降级")
 
-    category = req.agent if req.agent in VALID_AGENTS else None
-    intent_label = category or "通用助手"
+    forced = req.forced_domain_key
 
-    # 1. 检索
-    refs = await search_articles(db, req.question, category=category, top_k=5)
-    logger.info(
-        f"💬 chat: agent={intent_label} q={req.question!r} hits={len(refs)}"
-    )
-
-    # 2. 调 DeepSeek
-    user_prompt = _build_user_prompt(req.question, refs)
+    # 1. 中枢路由：意图识别 → 领域调度 → 并行作答 → 汇聚
     try:
-        answer = await chat_completion(
-            system_prompt=SYSTEM_PROMPT,
-            user_prompt=user_prompt,
+        result = await route_and_answer(
+            db, req.question, forced_domain=forced, profile=req.profile,
         )
+    except RuntimeError as e:
+        # ROUTER_MODE=llm 且 LLM 不可用
+        raise HTTPException(status_code=503, detail=str(e)) from e
     except Exception as e:  # noqa: BLE001
-        logger.exception("DeepSeek 调用失败")
-        raise HTTPException(status_code=502, detail=f"大模型调用失败：{e}") from e
+        logger.exception("中枢路由失败")
+        raise HTTPException(status_code=500, detail=f"路由处理失败：{e}") from e
 
-    # 3. 写 ChatLog（用户未登录时 user_id=None 也可以记录）
+    # 2. 写 ChatLog（带路由明细，供评测与抽检）
     try:
         log = ChatLog(
             user_id=req.user_id,
             question=req.question,
-            answer=answer,
-            retrieved_article_ids=[r.id for r in refs],
+            answer=result.final_answer,
+            retrieved_article_ids=[
+                r.id for a in result.answers for r in a.refs
+            ],
+            intent_path=[a.domain for a in result.answers],
+            sub_intent=result.intent.sub_intent,
+            router_mode=result.intent.mode,
+            routing_meta=result.to_payload(),
         )
         db.add(log)
         await db.commit()
@@ -89,18 +61,24 @@ async def chat(req: ChatRequest, db: AsyncSession = Depends(get_db)) -> ChatResp
         await db.rollback()
         logger.exception("ChatLog 写入失败（不影响返回）")
 
+    refs_by_id: dict[int, RetrievedRef] = {}
+    for a in result.answers:
+        for r in a.refs:
+            refs_by_id.setdefault(
+                r.id,
+                RetrievedRef(
+                    id=r.id, title=r.title, source=r.source,
+                    source_url=r.source_url, category=r.category,
+                ),
+            )
+
+    primary = result.answers[0]
     return ChatResponse(
         success=True,
-        answer=answer,
-        intent=intent_label,
-        retrieved=[
-            RetrievedRef(
-                id=r.id,
-                title=r.title,
-                source=r.source,
-                source_url=r.source_url,
-                category=r.category,
-            )
-            for r in refs
-        ],
+        answer=result.final_answer,
+        intent=result.intent.primary_name
+        + (f"·{primary.sub_intent_name}" if primary.sub_intent_name else ""),
+        sub_intent=primary.sub_intent_name,
+        retrieved=list(refs_by_id.values()),
+        routing=RoutingMeta(**result.to_payload()),
     )

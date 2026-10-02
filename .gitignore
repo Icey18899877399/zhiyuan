@@ -27,7 +27,7 @@ env/
 *.swo
 
 # 数据
-data/
+/data/        # 仅根目录数据目录（app/data 是代码的一部分，必须入库）
 *.db
 *.sqlite
 *.sqlite3
