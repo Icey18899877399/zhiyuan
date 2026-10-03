@@ -78,6 +78,24 @@ uvicorn app.main:app --reload
 initdb 建库 → 编译安装 pgvector → `alembic upgrade head`，其余步骤与上方一致。
 本地种子数据：`python -m scripts.import_career_knowledge`（就业域 49 条分域知识）。
 
+### 双轨部署（本机现状）
+
+同一台机器上两套部署并存、可同时运行，数据互相独立：
+
+| 轨道 | 数据库 | 数据库端口 | 服务端口 | 启动方式 |
+|---|---|---|---|---|
+| A 轨（免 Docker） | 本地 PostgreSQL 16.9 + 编译版 pgvector | 5432 | 8000 | `启动智源平台.bat` |
+| B 轨（Docker） | `pgvector/pgvector:pg16` 容器 | 5433 | 8001 | `启动智源平台-Docker.bat` |
+
+- B 轨使用 [`docker-compose.track-b.yml`](docker-compose.track-b.yml)（自包含，端口 5433，
+  不影响团队原有的 `docker compose up -d` 单轨用法）；
+- B 轨首次部署：`docker compose -f docker-compose.track-b.yml up -d` 后
+  以 `DATABASE_URL=postgresql+asyncpg://zhiyuan:zhiyuan_dev_pwd@localhost:5433/zhiyuan`
+  跑 `alembic upgrade head` 与种子入库脚本；
+- Docker Hub 直连不通时，可先走镜像源再打标签：
+  `docker pull docker.m.daocloud.io/pgvector/pgvector:pg16`
+  `docker tag docker.m.daocloud.io/pgvector/pgvector:pg16 pgvector/pgvector:pg16`
+
 ### 6.（可选）灌种子数据
 
 仓库里 `articles.csv` 是几百条真实校园通知，跑这条立刻入库：
