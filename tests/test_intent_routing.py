@@ -17,6 +17,8 @@ from app.services import employment_data
 from app.services.recognizer import (
     _parse_llm_json,
     rule_classify,
+    sanitize_entities,
+    sanitize_filters,
     split_clauses,
 )
 from app.services.taxonomy import (
@@ -232,6 +234,82 @@ class TestParseLlmJson:
 
     def test_invalid_returns_none(self) -> None:
         assert _parse_llm_json("这不是 JSON") is None
+
+
+# ───────────────────────── 查询理解白名单清洗（QU 混合检索） ─────────────────────────
+
+
+class TestSanitizeEntities:
+    def test_valid_entities_kept(self) -> None:
+        raw = {"college": "计算机与网络空间安全学院", "major": "网络空间安全", "degree": "本科", "year": 2024, "audience": "毕业生"}
+        out = sanitize_entities(raw)
+        assert out == {
+            "college": "计算机与网络空间安全学院",
+            "major": "网络空间安全",
+            "degree": "本科",
+            "year": 2024,
+            "audience": "毕业生",
+        }
+
+    def test_invalid_degree_and_audience_dropped(self) -> None:
+        raw = {"degree": "专科", "audience": "外星人", "major": "计算机"}
+        out = sanitize_entities(raw)
+        assert "degree" not in out
+        assert "audience" not in out
+        assert out["major"] == "计算机"
+
+    def test_year_out_of_range_dropped(self) -> None:
+        assert "year" not in sanitize_entities({"year": 1899})
+        assert "year" not in sanitize_entities({"year": 2101})
+        assert sanitize_entities({"year": 2026})["year"] == 2026
+
+    def test_non_dict_returns_empty(self) -> None:
+        assert sanitize_entities(None) == {}
+        assert sanitize_entities("学业") == {}
+
+    def test_string_truncated(self) -> None:
+        out = sanitize_entities({"college": "院" * 50})
+        assert len(out["college"]) == 32
+
+
+class TestSanitizeFilters:
+    def test_source_filter_kept(self) -> None:
+        assert sanitize_filters([{"field": "source", "value": "教务处"}]) == [
+            {"field": "source", "value": "教务处"}
+        ]
+
+    def test_recent_days_kept(self) -> None:
+        assert sanitize_filters([{"field": "time_range", "value": {"recent_days": 30}}]) == [
+            {"field": "time_range", "value": {"recent_days": 30}}
+        ]
+
+    def test_recent_days_out_of_range_dropped(self) -> None:
+        assert sanitize_filters([{"field": "time_range", "value": {"recent_days": 0}}]) == []
+        assert sanitize_filters([{"field": "time_range", "value": {"recent_days": 400}}]) == []
+
+    def test_unknown_field_dropped(self) -> None:
+        assert sanitize_filters([{"field": "hacker", "value": "x"}]) == []
+
+    def test_category_whitelist(self) -> None:
+        assert sanitize_filters([{"field": "category", "value": "就业"}]) == [
+            {"field": "category", "value": "就业"}
+        ]
+        assert sanitize_filters([{"field": "category", "value": "未知"}]) == []
+
+
+class TestIntentResultQueryPlanFields:
+    def test_rule_path_sets_rewritten_query(self) -> None:
+        r = rule_classify("最近有哪些校招岗位可以投递？")
+        assert r.rewritten_query.strip()
+        assert r.entities == {}
+        assert r.filters == []
+
+    def test_payload_includes_query_plan(self) -> None:
+        r = rule_classify("保研需要准备什么材料")
+        payload = r.to_payload()
+        assert "rewritten_query" in payload
+        assert "entities" in payload
+        assert "filters" in payload
 
 
 # ───────────────────────── 60 题评测集（规划表指标） ─────────────────────────

@@ -295,3 +295,30 @@ def taxonomy_payload() -> dict:
 
 def domain_keywords() -> dict[str, tuple[str, ...]]:
     return DOMAIN_KEYWORDS
+
+
+# ───────────────────────── 查询理解白名单（QU 混合检索） ─────────────────────────
+# 单一事实来源：查询理解（小模型/LLM）产出的实体与过滤条件，只允许在这里声明的
+# 字段与取值；recognizer 的 sanitize 与 retrieval 的 FilterClause 都引用这里。
+
+# 实体字段：软匹配用（注入改写查询 / 关键词），不直接当 SQL 条件。
+ENTITY_FIELDS: tuple[str, ...] = ("college", "major", "degree", "year", "audience")
+
+# 学历与对象人群的枚举取值（白名单）。
+ENTITY_DEGREE_VALUES: tuple[str, ...] = ("本科", "硕士", "博士")
+ENTITY_AUDIENCE_VALUES: tuple[str, ...] = (
+    "新生", "毕业生", "低年级", "研究生", "党员", "团员", "全体",
+)
+
+# 硬过滤允许的字段：只能映射到 articles 已有列。
+#   category   -> articles.category
+#   source     -> articles.source
+#   time_range -> articles.publish_time（recent_days 或 start/end）
+FILTER_ALLOWED_FIELDS: tuple[str, ...] = ("category", "source", "time_range")
+
+# articles.category 的合法取值（与爬虫 classifier 口径一致）。
+VALID_CATEGORIES: tuple[str, ...] = ("学业", "活动", "党团", "就业", "其他")
+
+# 时间窗 recent_days 的合法区间。
+TIME_RANGE_MIN_DAYS: int = 1
+TIME_RANGE_MAX_DAYS: int = 365

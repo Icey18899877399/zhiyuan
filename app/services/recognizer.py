@@ -25,6 +25,11 @@ from app.services.taxonomy import (
     CAREER_SUB_INTENTS,
     DOMAIN_KEYWORDS,
     DOMAINS,
+    ENTITY_AUDIENCE_VALUES,
+    ENTITY_DEGREE_VALUES,
+    TIME_RANGE_MAX_DAYS,
+    TIME_RANGE_MIN_DAYS,
+    VALID_CATEGORIES,
 )
 
 # 分句：中英文问号 / 分号 / 换行 / 逗号（顿号不算，多为并列名词）
@@ -48,6 +53,10 @@ class IntentResult:
     confidence: float = 0.5
     mode: str = "rule"                 # llm / rule
     matched_keywords: dict[str, list[str]] = field(default_factory=dict)
+    # —— 查询理解（QU 混合检索）新增字段 ——
+    rewritten_query: str = ""          # 检索友好改写；空 = 用原问题检索
+    entities: dict = field(default_factory=dict)   # 白名单实体（软匹配）
+    filters: list[dict] = field(default_factory=list)  # 白名单硬过滤（source / time_range）
 
     @property
     def primary_name(self) -> str:
@@ -72,6 +81,9 @@ class IntentResult:
             "confidence": round(self.confidence, 3),
             "mode": self.mode,
             "matched_keywords": self.matched_keywords,
+            "rewritten_query": self.rewritten_query,
+            "entities": self.entities,
+            "filters": self.filters,
         }
 
 
@@ -179,6 +191,7 @@ def rule_classify(question: str) -> IntentResult:
                 confidence=_confidence(scores),
                 mode="rule",
                 matched_keywords=matched,
+                rewritten_query=text,
             )
 
     # 3) 单一领域：取最高分；无人命中 → 通用问答
@@ -188,6 +201,7 @@ def rule_classify(question: str) -> IntentResult:
             confidence=0.5,
             mode="rule",
             matched_keywords={},
+            rewritten_query=text,
         )
     ranked = sorted(scores, key=lambda d: -scores[d])
     return IntentResult(
@@ -198,6 +212,7 @@ def rule_classify(question: str) -> IntentResult:
         confidence=_confidence(scores),
         mode="rule",
         matched_keywords=matched,
+        rewritten_query=text,
     )
 
 
@@ -233,7 +248,10 @@ _LLM_SYSTEM_PROMPT = """你是"智源"校园信息服务平台的中枢路由意
   "compound": true/false,
   "sub_intent": "<就业子意图 key 或 null>",
   "sub_queries": ["<复合意图时拆出的子问题>", ...],
-  "confidence": <0~1 小数>
+  "confidence": <0~1 小数>,
+  "rewritten_query": "<一句检索友好的改写：去掉寒暄与疑问语气，保留核心实体与关键词>",
+  "entities": {{"college": "<学院名或 null>", "major": "<专业名或 null>", "degree": "本科|硕士|博士|null", "year": <年份整数或 null>, "audience": "新生|毕业生|低年级|研究生|党员|团员|全体|null"}},
+  "filters": [{{"field": "source", "value": "<数据源名>"}}, {{"field": "time_range", "value": {{"recent_days": <1-365 整数>}}}}]
 }}
 
 判定要点：
@@ -241,7 +259,10 @@ _LLM_SYSTEM_PROMPT = """你是"智源"校园信息服务平台的中枢路由意
 - 宣讲会/双选会/招聘会归 career（sub_intent=event），文娱讲座比赛归 activity；
 - 党员发展/组织生活归 party；三方协议/档案/报到证归 career（sub_intent=procedure）；
 - 寒暄、平台使用、无法判断的归 general；
-- 同时问两件不同领域的事才算 compound，并拆分 sub_queries。"""
+- 同时问两件不同领域的事才算 compound，并拆分 sub_queries；
+- rewritten_query 只做检索改写，不得改变原意；没把握改写就原样输出问题；
+- entities 只填能从问题中确定读出的字段，不确定填 null；filters 仅当问题明确要求
+  时间范围（最近 N 天）或指定数据源时才输出，否则输出 []。"""
 
 
 def _build_llm_prompt() -> str:
@@ -276,6 +297,112 @@ def _valid_key(key: object) -> bool:
     return isinstance(key, str) and key in DOMAINS
 
 
+# ───────────────────────── 查询理解字段清洗（白名单校验） ─────────────────────────
+# LLM 产出的 entities / filters 是不可信输入，必须按 taxonomy 白名单过滤后才可
+# 进入检索层。任何非法字段/取值都被丢弃，绝不让自由字段穿透到 SQL 或查询改写。
+
+
+def sanitize_entities(raw: object) -> dict:
+    """把 LLM 产出的 entities 清洗为白名单实体；非法值丢弃。"""
+    if not isinstance(raw, dict):
+        return {}
+    out: dict = {}
+
+    college = raw.get("college")
+    if isinstance(college, str) and college.strip():
+        out["college"] = college.strip()[:32]
+
+    major = raw.get("major")
+    if isinstance(major, str) and major.strip():
+        out["major"] = major.strip()[:32]
+
+    degree = raw.get("degree")
+    if degree in ENTITY_DEGREE_VALUES:
+        out["degree"] = degree
+
+    year = raw.get("year")
+    if isinstance(year, int) and not isinstance(year, bool) and 1900 <= year <= 2100:
+        out["year"] = year
+
+    audience = raw.get("audience")
+    if audience in ENTITY_AUDIENCE_VALUES:
+        out["audience"] = audience
+
+    return out
+
+
+def _sanitize_time_range(value: object) -> dict | None:
+    """时间窗只接受 recent_days（1–365）或 start/end ISO 日期。"""
+    if not isinstance(value, dict):
+        return None
+
+    recent_days = value.get("recent_days")
+    if (
+        isinstance(recent_days, int)
+        and not isinstance(recent_days, bool)
+        and TIME_RANGE_MIN_DAYS <= recent_days <= TIME_RANGE_MAX_DAYS
+    ):
+        return {"recent_days": recent_days}
+
+    start = value.get("start")
+    end = value.get("end")
+    clean_start = _iso_date(start)
+    clean_end = _iso_date(end)
+    if clean_start is None and clean_end is None:
+        return None
+    if clean_start and clean_end and clean_start > clean_end:
+        return None
+    out: dict = {}
+    if clean_start:
+        out["start"] = clean_start
+    if clean_end:
+        out["end"] = clean_end
+    return out
+
+
+def _iso_date(value: object) -> str | None:
+    """只接受 'YYYY-MM-DD' 字符串，返回规范化字符串；非法返回 None。"""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if len(text) != 10 or text[4] != "-" or text[7] != "-":
+        return None
+    try:
+        from datetime import date
+
+        return date.fromisoformat(text).isoformat()
+    except ValueError:
+        return None
+
+
+def sanitize_filters(raw: object) -> list[dict]:
+    """把 LLM 产出的 filters 清洗为白名单过滤条件；只允许 category / source / time_range。"""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        field = item.get("field")
+        value = item.get("value")
+        if field == "category" and value in VALID_CATEGORIES:
+            out.append({"field": "category", "value": value})
+        elif field == "source" and isinstance(value, str) and value.strip():
+            out.append({"field": "source", "value": value.strip()[:64]})
+        elif field == "time_range":
+            time_range = _sanitize_time_range(value)
+            if time_range:
+                out.append({"field": "time_range", "value": time_range})
+    return out
+
+
+def _rewritten_query_from(raw: object, fallback: str) -> str:
+    """改写查询：必须是简短非空字符串，否则回退原问题。"""
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()[:200]
+    return fallback
+
+
 async def llm_classify(question: str) -> IntentResult | None:
     """LLM 识别；任何异常/不合法输出都返回 None，由上层降级到规则。"""
     try:
@@ -284,7 +411,7 @@ async def llm_classify(question: str) -> IntentResult | None:
                 system_prompt=_build_llm_prompt(),
                 user_prompt=f"【学生问题】{question}",
                 temperature=0.0,
-                max_tokens=300,
+                max_tokens=400,
             ),
             timeout=settings.router_llm_timeout,
         )
@@ -313,6 +440,11 @@ async def llm_classify(question: str) -> IntentResult | None:
     except (TypeError, ValueError):
         confidence = 0.8
 
+    # 查询理解新增字段：白名单清洗；缺失/非法一律安全回退。
+    rewritten_query = _rewritten_query_from(data.get("rewritten_query"), question)
+    entities = sanitize_entities(data.get("entities"))
+    filters = sanitize_filters(data.get("filters"))
+
     return IntentResult(
         primary=primary,
         secondary=secondary,
@@ -321,6 +453,9 @@ async def llm_classify(question: str) -> IntentResult | None:
         sub_queries=sub_queries if compound else [],
         confidence=confidence,
         mode="llm",
+        rewritten_query=rewritten_query,
+        entities=entities,
+        filters=filters,
     )
 
 
