@@ -10,3 +10,8 @@ def employment_stats_path() -> Path:
 
 def eval_questions_path() -> Path:
     return _DATA_DIR / "eval_questions.json"
+
+
+def blind_questions_path() -> Path:
+    """盲测集：与 60 题开发集分离，调参期间不得打开（QU 混合检索验收用）。"""
+    return _DATA_DIR / "eval_questions_blind.json"

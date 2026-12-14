@@ -35,7 +35,12 @@ from app.services.agents import (
 )
 from app.services.deepseek import chat_completion
 from app.services.recognizer import IntentResult, recognize, rule_classify
-from app.services.retrieval import RetrievedArticle, search_articles
+from app.services.retrieval import (
+    FilterClause,
+    RetrievalMeta,
+    RetrievedArticle,
+    search_articles_with_meta,
+)
 from app.services.taxonomy import (
     AUDIENCES,
     CAREER_SUB_INTENTS,
@@ -64,6 +69,7 @@ class DomainAnswer:
     answer: str = ""
     handoff_note: str | None = None   # 命中的跨域交接规则说明
     llm_used: bool = False
+    retrieval: dict = field(default_factory=dict)  # 检索元信息（融合模式/两路命中数/降级原因）
 
 
 @dataclass
@@ -92,6 +98,7 @@ class RoutingResult:
                     "structured": a.structured,
                     "handoff_note": a.handoff_note,
                     "llm_used": a.llm_used,
+                    "retrieval": a.retrieval,
                 }
                 for a in self.answers
             ],
@@ -105,30 +112,65 @@ class RoutingResult:
 
 async def _retrieve_for_domain(
     db: AsyncSession,
-    question: str,
+    query: str,
     domain_key: str,
     sub_intent: str | None,
     top_k: int,
-) -> list[RetrievedArticle]:
-    """领域检索：普通领域按 category 过滤；就业域按子意图跨分类合并去重。"""
+    *,
+    filters: list[FilterClause] | None = None,
+) -> tuple[list[RetrievedArticle], dict]:
+    """领域检索：普通领域按 category 过滤；就业域按子意图跨分类合并去重。
+
+    返回 (命中文章, 检索元信息 dict)；query 已包含查询理解产出的改写。
+    """
     if domain_key != "career":
         category = retrieval_category_for(domain_key)
-        return await search_articles(db, question, category=category, top_k=top_k)
+        refs, meta = await search_articles_with_meta(
+            db, query, category=category, top_k=top_k, filters=filters,
+        )
+        return refs, meta.to_dict()
 
     span = sub_intent_category_span(sub_intent)
     hints = sub_intent_retrieval_hints(sub_intent)
-    query = question
-    if hints and not any(h in question for h in hints):
+    search_query = query
+    if hints and not any(h in query for h in hints):
         # 子意图明确但问题里没带检索词时，把策略词拼到查询尾部，帮助关键词路径命中
-        query = f"{question} {' '.join(hints[:3])}"
+        search_query = f"{query} {' '.join(hints[:3])}"
 
     merged: dict[int, RetrievedArticle] = {}
+    metas: list[RetrievalMeta] = []
     per_cat = max(3, top_k // max(len(span), 1))
     for category in span:
-        rows = await search_articles(db, query, category=category, top_k=per_cat)
+        rows, meta = await search_articles_with_meta(
+            db, search_query, category=category, top_k=per_cat, filters=filters,
+        )
+        metas.append(meta)
         for r in rows:
             merged.setdefault(r.id, r)
-    return list(merged.values())[:top_k]
+    return list(merged.values())[:top_k], _merge_retrieval_metas(metas)
+
+
+def _merge_retrieval_metas(metas: list[RetrievalMeta]) -> dict:
+    """把就业域跨分类的多路检索元信息合并成一份摘要。"""
+    if not metas:
+        return RetrievalMeta().to_dict()
+    vector_hits = sum(m.vector_hits for m in metas)
+    keyword_hits = sum(m.keyword_hits for m in metas)
+    if vector_hits and keyword_hits:
+        mode = "hybrid"
+    elif vector_hits:
+        mode = "vector_only"
+    elif keyword_hits:
+        mode = "keyword_only"
+    else:
+        mode = "recency"
+    reasons = [m.reason for m in metas if m.reason]
+    return {
+        "mode": mode,
+        "vector_hits": vector_hits,
+        "keyword_hits": keyword_hits,
+        "reason": " | ".join(reasons),
+    }
 
 
 # ───────────────────────── 回答生成 ─────────────────────────
@@ -158,12 +200,19 @@ async def _generate_domain_answer(
     sub_intent: str | None,
     audience_key: str,
     top_k: int,
+    *,
+    rewritten_query: str = "",
+    filters: list[FilterClause] | None = None,
 ) -> DomainAnswer:
     """单个领域 Agent 的完整闭环：检索 →（结构化数据）→ LLM / 降级回答。"""
     domain = DOMAINS[domain_key]
     sub_name = CAREER_SUB_INTENTS[sub_intent].name if sub_intent else None
 
-    refs = await _retrieve_for_domain(db, question, domain_key, sub_intent, top_k)
+    # 检索用改写后的查询（更精炼），作答仍用用户原问题。
+    retrieval_query = rewritten_query or question
+    refs, retrieval_meta = await _retrieve_for_domain(
+        db, retrieval_query, domain_key, sub_intent, top_k, filters=filters,
+    )
 
     structured_md = None
     structured_payload = None
@@ -209,6 +258,7 @@ async def _generate_domain_answer(
         structured=structured_payload,
         answer=answer,
         llm_used=llm_used,
+        retrieval=retrieval_meta,
     )
 
 
@@ -313,6 +363,14 @@ async def route_and_answer(
     else:
         intent = await recognize(question)
 
+    # 查询理解 → 硬过滤白名单；改写查询只在单领域时整句生效（复合意图按子问题检索）。
+    filters = [
+        clause
+        for f in intent.filters
+        if (clause := FilterClause.from_dict(f)) is not None
+    ]
+    rewritten = intent.rewritten_query if not intent.compound else ""
+
     # 2. 受众画像
     audience_key = audience_for_profile(
         grade=profile.grade if profile else None,
@@ -337,7 +395,11 @@ async def route_and_answer(
 
     # 4. 检索（单 session 串行）+ 回答（LLM 并行）
     answers = [
-        await _generate_domain_answer(db, domain, q, sub, audience_key, k)
+        await _generate_domain_answer(
+            db, domain, q, sub, audience_key, k,
+            rewritten_query=rewritten if domain == intent.primary else "",
+            filters=filters,
+        )
         for domain, sub, q in dispatch
     ]
     for a in answers:

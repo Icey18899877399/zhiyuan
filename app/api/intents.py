@@ -39,7 +39,7 @@ async def preview(req: PreviewRequest, db: AsyncSession = Depends(get_db)) -> di
     intent = await recognize(req.question)
     plan = []
     for domain, sub, sub_q in _dispatch_plan(intent, req.question):
-        refs = await _retrieve_for_domain(
+        refs, _retrieval_meta = await _retrieve_for_domain(
             db, sub_q, domain, sub, req.top_k,
         )
         plan.append(

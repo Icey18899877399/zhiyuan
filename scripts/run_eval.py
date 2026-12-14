@@ -3,6 +3,7 @@
 跑 60 题评测集，输出路由准确率与失分清单：
     python -m scripts.run_eval                     # 规则路由（零 API 依赖，默认）
     python -m scripts.run_eval --mode auto         # 走真实识别链路（LLM 优先 + 规则兜底）
+    python -m scripts.run_eval --questions blind   # 在盲测集上评测（Gate 0 / PR 4 验收）
 
 产物：
     - 终端摘要（准确率 / 通过线 / 分类别统计）
@@ -18,7 +19,7 @@ from pathlib import Path
 
 from loguru import logger
 
-from app.data import eval_questions_path
+from app.data import blind_questions_path, eval_questions_path
 from app.services.recognizer import recognize, rule_classify
 from app.services.taxonomy import CAREER_SUB_INTENTS, DOMAINS
 
@@ -26,8 +27,9 @@ EVALS_DIR = Path("evals")
 PASS_LINE = 0.88
 
 
-def load_questions() -> list[dict]:
-    data = json.loads(eval_questions_path().read_text(encoding="utf-8"))
+def load_questions(path: Path | None = None) -> list[dict]:
+    source = path or eval_questions_path()
+    data = json.loads(source.read_text(encoding="utf-8"))
     return data["questions"], data["meta"]
 
 
@@ -59,8 +61,8 @@ def judge(q: dict, result) -> tuple[bool, list[str]]:
     return not problems, problems
 
 
-async def run(mode: str) -> int:
-    questions, meta = load_questions()
+async def run(mode: str, questions_path: Path | None = None) -> int:
+    questions, meta = load_questions(questions_path)
     logger.info(f"📋 评测集 v{meta['version']}：{len(questions)} 题，模式={mode}")
 
     details = []
@@ -135,8 +137,13 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="智源路由评测")
     parser.add_argument("--mode", choices=["rule", "auto"], default="rule",
                         help="rule=纯规则基线（默认）；auto=真实链路（LLM 优先）")
+    parser.add_argument(
+        "--questions", choices=["dev", "blind"], default="dev",
+        help="dev=60 题开发集（默认）；blind=盲测集（调参期间禁止使用）",
+    )
     args = parser.parse_args()
-    exit_code = asyncio.run(run(args.mode))
+    questions_path = blind_questions_path() if args.questions == "blind" else None
+    exit_code = asyncio.run(run(args.mode, questions_path))
     raise SystemExit(exit_code)
 
 
