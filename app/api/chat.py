@@ -8,6 +8,10 @@ intent / retrieved 语义不变，新增 sub_intent 与 routing 路由明细。
 """
 from __future__ import annotations
 
+import asyncio
+import json
+import re
+
 from fastapi import APIRouter, Depends, HTTPException
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession

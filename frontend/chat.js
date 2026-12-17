@@ -22,6 +22,7 @@ const chatInput = document.getElementById("chatInput");
 const chatBoard = document.getElementById("chatBoard");
 const routeLine = document.getElementById("routeLine");
 let currentAgent = agents[0];
+let routeMode = "manual";
 
 // 相对路径：FastAPI 单端口托管前端静态文件 + API，无需 BACKEND_URL
 const API_URL = "/api/chat";
@@ -48,6 +49,17 @@ function renderAgentTabs() {
     });
     agentTabs.appendChild(btn);
   });
+}
+
+function syncAutoRoutedAgent(result) {
+  const category = Array.isArray(result.intents) ? result.intents[0] : null;
+  const routedAgent = agents.find((agent) => agent.category === category);
+  if (!routedAgent || routedAgent.key === currentAgent.key) {
+    return;
+  }
+
+  currentAgent = routedAgent;
+  renderAgentTabs();
 }
 
 renderAgentTabs();
@@ -149,13 +161,61 @@ function renderHandoff(domains) {
 
 function renderRetrieved(items) {
   if (!items || items.length === 0) {
-    return "";
+    return null;
   }
   const lines = items.map((it) => {
     const url = it.source_url || "#";
     return `<li><a href="${url}" target="_blank" rel="noopener">${escapeHtml(it.title)}</a> <span class="subtext">[${escapeHtml(it.source)}]</span></li>`;
   });
-  return `<details class="rag-refs"><summary>参考来源 (${items.length})</summary><ul>${lines.join("")}</ul></details>`;
+  details.appendChild(list);
+  return details;
+}
+
+function renderAnswer(result, intentLabel) {
+  const message = document.createElement("div");
+  message.className = "msg bot";
+
+  const heading = document.createElement("strong");
+  heading.textContent = `[${intentLabel}]`;
+  message.appendChild(heading);
+
+  const metadata = document.createElement("span");
+  metadata.className = "subtext";
+  const expertLabel = result.experts && result.experts.length
+    ? ` · 专家：${result.experts.join("、")}`
+    : "";
+  const routeSourceLabels = {
+    manual: "手动选择",
+    rules: "关键词规则",
+    llm: "大模型识别"
+  };
+  const routeSourceLabel = routeSourceLabels[result.route_source] || "未知";
+  const answerModeLabels = {
+    llm: "大模型专家回答",
+    retrieval_fallback: "本地检索降级",
+    no_context: "无可靠资料，未调用模型"
+  };
+  const answerMode = answerModeLabels[result.answer_mode] || "未知回答方式";
+  metadata.textContent = `${expertLabel} · 路由：${routeSourceLabel} · 置信度 ${(Number(result.confidence || 0) * 100).toFixed(0)}% · ${answerMode}`;
+  message.appendChild(metadata);
+
+  (result.warnings || []).forEach((warningText) => {
+    const warning = document.createElement("div");
+    warning.className = "answer-warning";
+    warning.textContent = warningText;
+    message.appendChild(warning);
+  });
+
+  const answer = document.createElement("div");
+  answer.className = "answer-text";
+  answer.textContent = result.answer || "";
+  message.appendChild(answer);
+
+  const references = renderRetrieved(result.retrieved);
+  if (references) {
+    message.appendChild(references);
+  }
+  return message;
 }
 
 async function sendMessage() {
@@ -180,8 +240,11 @@ async function sendMessage() {
   chatBoard.appendChild(loadingMsg);
   chatBoard.scrollTop = chatBoard.scrollHeight;
 
+  const requestMode = routeMode;
+  const requestAgent = currentAgent;
+
   try {
-    const result = await sendMessageToBackend(text);
+    const result = await sendMessageToBackend(text, requestMode, requestAgent);
     chatBoard.removeChild(loadingMsg);
 
     const botMsg = document.createElement("div");
@@ -203,6 +266,32 @@ async function sendMessage() {
     chatBoard.scrollTop = chatBoard.scrollHeight;
   }
 }
+
+const routeModeToggle = document.getElementById("routeModeToggle");
+function updateRouteModeToggle() {
+  routeModeToggle.querySelectorAll("[data-route-mode]").forEach((button) => {
+    const isActive = button.dataset.routeMode === routeMode;
+    button.classList.toggle("active", isActive);
+    button.setAttribute("aria-pressed", String(isActive));
+  });
+}
+
+updateRouteModeToggle();
+routeModeToggle.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-route-mode]");
+  if (!button || button.dataset.routeMode === routeMode) {
+    return;
+  }
+
+  routeMode = button.dataset.routeMode;
+  updateRouteModeToggle();
+  chatInput.placeholder = routeMode === "auto"
+    ? "直接输入问题，系统自动分配专家"
+    : currentAgent.guide;
+  routeLine.textContent = routeMode === "auto"
+    ? "自动路由已开启，将按问题识别一个或多个专家"
+    : "手动路由已开启，使用当前 Agent 标签";
+});
 
 document.getElementById("sendBtn").addEventListener("click", sendMessage);
 chatInput.addEventListener("keydown", (event) => {
