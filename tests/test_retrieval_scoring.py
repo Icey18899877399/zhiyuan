@@ -14,9 +14,11 @@ import pytest
 
 from app.crawler.base import _build_embed_input
 from app.services.retrieval import (
-    _search_by_keyword,
+    FilterClause,
+    TimeRange,
     _snippet,
     _tokenize,
+    hybrid_score,
     time_decay_score,
 )
 
@@ -113,36 +115,74 @@ class TestBuildEmbedInput:
         assert len(out) < 1600
 
 
-class TestKeywordNoResults:
-    async def test_no_keyword_match_does_not_return_recent_unrelated_articles(self) -> None:
-        class Result:
-            def scalars(self):
-                return self
+class TestHybridScore:
+    def test_vector_only(self) -> None:
+        # 无关键词分 → 退化为向量分 × 时间衰减
+        score = hybrid_score(0.8, 0.0, 0.0, lam=0.05)
+        assert score == pytest.approx(0.8)
 
-            def all(self):
-                return []
+    def test_keyword_only(self) -> None:
+        # 无向量 → 退化为关键词分（归一化 /3）× 时间衰减
+        score = hybrid_score(None, 3.0, 0.0, lam=0.05)
+        assert score == pytest.approx(1.0)
 
-        class Session:
-            def __init__(self) -> None:
-                self.calls = 0
+    def test_both_weighted(self) -> None:
+        # 0.7*0.8 + 0.3*(2.0/3.0) = 0.56 + 0.2 = 0.76
+        score = hybrid_score(0.8, 2.0, 0.0, lam=0.05)
+        assert score == pytest.approx(0.76)
 
-            async def execute(self, statement):  # noqa: ANN001
-                self.calls += 1
-                return Result()
+    def test_both_missing_returns_zero(self) -> None:
+        assert hybrid_score(None, 0.0, 0.0, lam=0.05) == 0.0
 
-        session = Session()
-        rows = await _search_by_keyword(
-            session, ["不存在的词"], category=None, top_k=5
-        )
+    def test_age_decays(self) -> None:
+        s0 = hybrid_score(0.8, 0.0, 0.0, lam=0.05)
+        s14 = hybrid_score(0.8, 0.0, 14.0, lam=0.05)
+        assert s14 < s0
 
-        assert rows == []
-        assert session.calls == 1
+    def test_cos_sim_clamped(self) -> None:
+        assert hybrid_score(1.5, 0.0, 0.0, lam=0.05) == pytest.approx(1.0)
+        assert hybrid_score(-0.5, 0.0, 0.0, lam=0.05) == 0.0
 
-    async def test_empty_tokens_do_not_return_recent_unrelated_articles(self) -> None:
-        class Session:
-            async def execute(self, statement):  # noqa: ANN001
-                raise AssertionError("empty query should not scan recent articles")
 
-        rows = await _search_by_keyword(Session(), [], category=None, top_k=5)
+class TestFilterClause:
+    def test_category_clause(self) -> None:
+        clause = FilterClause.from_dict({"field": "category", "value": "就业"})
+        assert clause is not None
+        assert clause.field == "category"
+        assert clause.value == "就业"
 
-        assert rows == []
+    def test_source_clause(self) -> None:
+        clause = FilterClause.from_dict({"field": "source", "value": "教务处"})
+        assert clause is not None
+        assert clause.value == "教务处"
+
+    def test_time_range_clause(self) -> None:
+        clause = FilterClause.from_dict({"field": "time_range", "value": {"recent_days": 30}})
+        assert clause is not None
+        assert isinstance(clause.value, TimeRange)
+        assert clause.value.recent_days == 30
+
+    def test_unknown_field_rejected(self) -> None:
+        assert FilterClause.from_dict({"field": "evil", "value": "x"}) is None
+
+    def test_non_dict_rejected(self) -> None:
+        assert FilterClause.from_dict("source") is None
+
+
+class TestTimeRange:
+    def test_recent_days(self) -> None:
+        tr = TimeRange.from_dict({"recent_days": 7})
+        assert tr is not None
+        assert tr.recent_days == 7
+
+    def test_start_end(self) -> None:
+        tr = TimeRange.from_dict({"start": "2026-09-01", "end": "2026-09-30"})
+        assert tr is not None
+        assert tr.start == "2026-09-01"
+        assert tr.end == "2026-09-30"
+
+    def test_start_after_end_rejected(self) -> None:
+        assert TimeRange.from_dict({"start": "2026-09-30", "end": "2026-09-01"}) is None
+
+    def test_bad_date_rejected(self) -> None:
+        assert TimeRange.from_dict({"start": "not-a-date"}) is None

@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     # 大模型不可达时使用本地检索结果回答，保证知识库仍可体验
     llm_fallback_enabled: bool = True
 
+    # 中枢路由（M3 意图识别 / 多智能体协同调度）
+    # auto = LLM 意图识别优先、失败自动降级规则路由（推荐）
+    # llm  = 只用 LLM 识别（不可用时报 503，便于调试）
+    # rule = 只用规则路由（零 API 依赖，评测基线）
+    router_mode: str = "auto"
+    # LLM 意图识别单次超时（秒），超时视为不可用
+    router_llm_timeout: float = 8.0
+
     # RAG
     chat_top_k: int = 5
     # 自动意图识别低于该置信度时，才调用 LLM 做分类回退

@@ -1,0 +1,40 @@
+# ═══════════════════════════════════════════════════════════
+# 智源平台 B 轨（Docker 独立轨）——与免 Docker 本地轨并存的第二套数据库
+#
+# 背景：本机同时保留两套部署（双轨）：
+#   A 轨（免 Docker）：本地 PostgreSQL，端口 5432，服务端口 8000（启动智源平台.bat）
+#   B 轨（Docker）  ：容器化 PostgreSQL，端口 5433，服务端口 8001（启动智源平台-Docker.bat）
+#
+# 本文件完全自包含（不与 docker-compose.yml 叠加），团队原有的
+# `docker compose up -d`（5432 单轨用法）不受任何影响。
+#
+# 用法：
+#   docker compose -f docker-compose.track-b.yml up -d
+#   docker compose -f docker-compose.track-b.yml down        # 不删数据
+#   docker compose -f docker-compose.track-b.yml down -v     # 连数据一起清掉
+# ═══════════════════════════════════════════════════════════
+name: zhiyuan-track-b
+
+services:
+  postgres:
+    # pgvector 官方镜像，等价于 postgres:16 + 预装 pgvector 扩展
+    image: pgvector/pgvector:pg16
+    container_name: zhiyuan-postgres-b
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: zhiyuan
+      POSTGRES_PASSWORD: zhiyuan_dev_pwd
+      POSTGRES_DB: zhiyuan
+      TZ: Asia/Shanghai
+    ports:
+      - "5433:5432"   # 5433 避开 A 轨本地 PostgreSQL 的 5432
+    volumes:
+      - postgres_data_b:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zhiyuan -d zhiyuan"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data_b:

@@ -25,6 +25,7 @@
 
       <nav class="menu">
         <a href="rag.html">RAG 知识库展示</a>
+        <a href="router.html">路由总览</a>
         <a href="identity.html">身份设置</a>
         <a href="subscribe.html">我的订阅<span class="nav-badge" data-unread-badge hidden></span></a>
         <a href="daily.html">每日数据</a>
@@ -41,7 +42,7 @@
             <div class="ai-logo"></div>
             <div>
               <h2 class="title no-margin">对话中心 <span class="dot"></span></h2>
-              <div class="subtext">多 Agent 协同问答入口</div>
+              <div class="subtext">中枢路由 · 多 Agent 协同问答入口</div>
             </div>
           </div>
           <div class="header-actions">
@@ -57,13 +58,11 @@
           <div class="agent-tabs" id="agentTabs"></div>
         </div>
 
-        <div id="chatBoard" class="chat-board">
-          <div class="msg bot">你好，我是学业 Agent，你可以问我课程安排、学分、培养方案等问题。</div>
-        </div>
+        <div id="chatBoard" class="chat-board"></div>
 
         <div class="card">
           <div class="composer">
-            <input id="chatInput" placeholder="你想了解哪些课程安排或学业政策？" />
+            <input id="chatInput" placeholder="直接问我任何校园问题，一次也可以问两件事" />
             <button id="sendBtn">发送</button>
           </div>
           <div id="routeLine" class="route"></div>
